@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     LeadScoringView,
     LeadConversionView,
+    LeadRecommendationsView,
 )
 
 
@@ -17,5 +18,11 @@ urlpatterns = [
         "lead-conversion/",
         LeadConversionView.as_view(),
         name="lead-conversion",
+    ),
+
+    path(
+        "lead-recommendations/",
+        LeadRecommendationsView.as_view(),
+        name="lead-recommendations",
     ),
 ]

@@ -1,6 +1,14 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from .notification_service import sync_recommendation_notifications
+
+
+from .recommendation_engine.engine import (
+    recommend_leads,
+    bucket_leads,
+)
+
 
 from .crm_adapters.krishna.lead import (
     get_krishna_lead_features,
@@ -132,3 +140,26 @@ class LeadConversionView(APIView):
 
             "predictions": predictions,
         })
+
+
+
+class LeadRecommendationsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        features = get_krishna_lead_features()
+        scored_leads = score_leads(features)
+
+        recommendations = recommend_leads(scored_leads)
+        buckets = bucket_leads(recommendations)
+
+        sync_recommendation_notifications(recommendations)
+
+        return Response({
+            "crm": "Krishna CRM",
+            "total_leads": len(recommendations),
+            "buckets": buckets,
+            "recommendations": recommendations,
+        })
+
+ 

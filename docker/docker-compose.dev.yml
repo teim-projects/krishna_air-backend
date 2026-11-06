@@ -9,31 +9,30 @@ services:
     restart: "no"
     env_file:
       - ../env/.env.dev
+    environment:
+      - DB_HOST=mysql
+      - MYSQL_HOST=mysql
     volumes:
       - ../:/app
-    
 
     depends_on:
       mysql:
         condition: service_healthy
-      
-    
 
     command: python manage.py runserver 0.0.0.0:8000
 
-  
   mysql:
     image: mysql:8.0
+    ports:
+      - "3306:3306"
     environment:
       MYSQL_DATABASE: krishna_air_db
-      MYSQL_USER: ka_user
-      MYSQL_PASSWORD: ka_pass
       MYSQL_ROOT_PASSWORD: root
     volumes:
       - mysql_data:/var/lib/mysql
     restart: always
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD}" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -42,18 +41,15 @@ services:
     image: phpmyadmin
     environment:
       PMA_HOST: mysql
-      PMA_USER: ka_user
-      PMA_PASSWORD: ka_pass
-      MYSQL_ROOT_PASSWORD: root
-    ports: 
+      PMA_USER: root
+      PMA_PASSWORD: root
+    ports:
       - "8080:80"
     restart: always
 
     depends_on:
       mysql:
         condition: service_healthy
-
-
 
 volumes:
   mysql_data:
