@@ -1,51 +1,37 @@
+﻿"""
+Reusable CRM-independent conversion target builder.
 """
-Reusable Lead Conversion Prediction Target Builder.
-
-This module is CRM-independent.
-
-The CRM adapter is responsible for determining the
-appropriate business outcome. This module only converts
-that standardized outcome into the model target.
-"""
-
 
 TARGET_FIELD = "converted"
 
 
 def build_conversion_target(outcome_records):
-    """
-    Build the standardized conversion target.
-
-    Parameters
-    ----------
-    outcome_records : list[dict]
-        Records containing a universal conversion outcome.
-
-        Expected field:
-            converted
-
-        The value must represent a defensible business
-        conversion outcome determined by the CRM adapter.
-
-    Returns
-    -------
-    list[int]
-        Binary conversion targets.
-    """
+    if not outcome_records:
+        raise ValueError("Outcome records cannot be empty.")
 
     targets = []
 
-    for record in outcome_records:
+    for index, record in enumerate(outcome_records):
+        if not isinstance(record, dict):
+            raise ValueError(
+                f"Outcome record {index} must be a dictionary."
+            )
 
         converted = record.get(TARGET_FIELD)
 
-        if converted is None:
+        if isinstance(converted, bool):
+            targets.append(int(converted))
+        elif isinstance(converted, int) and converted in (0, 1):
+            targets.append(converted)
+        else:
             raise ValueError(
-                "Missing 'converted' target in outcome record."
+                f"Invalid conversion outcome at record {index}. "
+                "Expected True, False, 1, or 0."
             )
 
-        targets.append(
-            1 if bool(converted) else 0
+    if len(set(targets)) < 2:
+        raise ValueError(
+            "Both converted and non-converted outcomes are required."
         )
 
     return targets

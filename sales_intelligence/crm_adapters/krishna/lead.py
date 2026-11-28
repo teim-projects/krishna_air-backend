@@ -162,8 +162,9 @@ def get_krishna_lead_features():
                 lead.is_qualified
             ),
 
-            "is_service_lead": bool(
-                lead.is_service_lead
+            "is_service_lead": lead.is_service_lead in (
+                "service",
+                "both",
             ),
 
             "lead_type": lead.lead_type or "",

@@ -19,6 +19,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
+from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -52,14 +53,23 @@ def build_conversion_model():
         transformers=[
             (
                 "numeric",
-                StandardScaler(),
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("scaler", StandardScaler()),
+                ]),
                 NUMERIC_FEATURES,
             ),
             (
                 "categorical",
-                OneHotEncoder(
-                    handle_unknown="ignore"
-                ),
+                Pipeline([
+                    ("imputer", SimpleImputer(
+                        strategy="constant",
+                        fill_value="unknown"
+                    )),
+                    ("encoder", OneHotEncoder(
+                        handle_unknown="ignore"
+                    )),
+                ]),
                 CATEGORICAL_FEATURES,
             ),
         ]
@@ -398,4 +408,3 @@ def train_test_conversion_model(
             y_test.sum()
         ),
     }
-

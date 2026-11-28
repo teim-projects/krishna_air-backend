@@ -1,3 +1,4 @@
+
 services:
   backend:
     container_name: backend-dev
@@ -11,19 +12,15 @@ services:
       - ../env/.env.dev
     volumes:
       - ../:/app
-    
-
     depends_on:
       mysql:
         condition: service_healthy
-      
-    
-
     command: python manage.py runserver 0.0.0.0:8000
 
-  
   mysql:
     image: mysql:8.0
+    ports:
+      - "3307:3306"
     environment:
       MYSQL_DATABASE: krishna_air_db
       MYSQL_USER: ka_user
@@ -45,15 +42,12 @@ services:
       PMA_USER: ka_user
       PMA_PASSWORD: ka_pass
       MYSQL_ROOT_PASSWORD: root
-    ports: 
+    ports:
       - "8080:80"
     restart: always
-
     depends_on:
       mysql:
         condition: service_healthy
-
-
 
 volumes:
   mysql_data:

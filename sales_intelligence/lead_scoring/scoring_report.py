@@ -1,42 +1,30 @@
-"""
-Reusable Lead Scoring Report.
-
-Creates a summary from scored universal lead records.
-This module is CRM-independent.
-"""
+﻿"""Report containing ML-generated lead scores."""
 
 
 def create_scoring_report(scored_leads):
-    """
-    Create a summary report from scored leads.
-    """
+    high = sum(1 for lead in scored_leads if lead.get("priority") == "High")
+    medium = sum(1 for lead in scored_leads if lead.get("priority") == "Medium")
+    low = sum(1 for lead in scored_leads if lead.get("priority") == "Low")
 
-    report = {
+    return {
         "total_leads": len(scored_leads),
-        "high": 0,
-        "medium": 0,
-        "low": 0,
-        "leads": [],
+        "high": high,
+        "medium": medium,
+        "low": low,
+        "model": "Random Forest Classifier",
+        "model_type": "development",
+        "production_ready": False,
+        "scoring_notice": (
+            "Experimental ML scores trained on synthetic data. "
+            "Not validated for production use."
+        ),
+        "leads": [
+            {
+                "lead_id": lead.get("lead_id"),
+                "customer": lead.get("customer"),
+                "lead_score": lead.get("lead_score"),
+                "priority": lead.get("priority"),
+            }
+            for lead in scored_leads
+        ],
     }
-
-    for lead in scored_leads:
-
-        priority = lead.get("priority")
-
-        if priority == "High":
-            report["high"] += 1
-
-        elif priority == "Medium":
-            report["medium"] += 1
-
-        elif priority == "Low":
-            report["low"] += 1
-
-        report["leads"].append({
-            "lead_id": lead.get("lead_id"),
-            "customer": lead.get("customer"),
-            "lead_score": lead.get("lead_score"),
-            "priority": priority,
-        })
-
-    return report
