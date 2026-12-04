@@ -7,3 +7,21 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+# Local settings and credentials
+.env
+.env.*
+krishna_air/settings/local.py
+
+# Database backups
+*.sql
+*.sql.gz
+
+# Local datasets and generated data
+customer_churn_features.csv
+customer_churn_feature_history.csv
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+venv/
+.venv/

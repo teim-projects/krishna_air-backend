@@ -766,3 +766,138 @@ class InvoiceManagementView(APIView):
             "invoice_count_by_month": monthly_count_data,
             "monthly_revenue":        monthly_revenue_data,
         })
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 8. Marketing Intelligence
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class MarketingIntelligenceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        # Apply the same lead filters used by Lead Management
+        leads = _lead_qs(request)
+
+        total_leads = leads.count()
+
+        # Qualified leads
+        qualified_leads = leads.filter(is_qualified=True).count()
+
+        # Leads having at least one follow-up
+        followup_lead_ids = set(
+            LeadFollowUp.objects
+            .filter(lead__in=leads)
+            .values_list("lead_id", flat=True)
+            .distinct()
+        )
+
+        followup_leads = len(followup_lead_ids)
+
+        # Leads linked to customers that have quotations
+        quotation_customer_ids = set(
+            Quotation.objects
+            .values_list("customer_id", flat=True)
+            .distinct()
+        )
+
+        quotation_lead_count = leads.filter(
+            customer_id__in=quotation_customer_ids
+        ).count()
+
+        # Overall invoice revenue
+        revenue = Invoice.objects.aggregate(
+            total=Coalesce(
+                Sum("grand_total"),
+                Decimal("0")
+            )
+        )["total"]
+
+        # KPI percentages
+        qualification_rate = (
+            round(qualified_leads / total_leads * 100, 2)
+            if total_leads else 0
+        )
+
+        followup_rate = (
+            round(followup_leads / total_leads * 100, 2)
+            if total_leads else 0
+        )
+
+        quotation_rate = (
+            round(quotation_lead_count / total_leads * 100, 2)
+            if total_leads else 0
+        )
+
+        # ─────────────────────────────────────────────────────────────────────
+        # Channel / Lead Source Performance
+        # ─────────────────────────────────────────────────────────────────────
+
+        source_names = (
+            leads.values_list("lead_source", flat=True)
+            .distinct()
+            .order_by("lead_source")
+        )
+
+        channel_performance = []
+
+        for source in source_names:
+            source_label = source or "unknown"
+
+            source_leads = leads.filter(lead_source=source)
+
+            source_total = source_leads.count()
+
+            source_qualified = source_leads.filter(
+                is_qualified=True
+            ).count()
+
+            source_followup_leads = LeadFollowUp.objects.filter(
+                lead__in=source_leads
+            ).values("lead_id").distinct().count()
+
+            source_quotation_leads = source_leads.filter(
+                customer_id__in=quotation_customer_ids
+            ).count()
+
+            channel_performance.append({
+                "source": source_label,
+                "leads": source_total,
+                "qualified_leads": source_qualified,
+                "followup_leads": source_followup_leads,
+                "quotation_leads": source_quotation_leads,
+                "qualification_rate": round(
+                    source_qualified / source_total * 100, 2
+                ) if source_total else 0,
+                "followup_rate": round(
+                    source_followup_leads / source_total * 100, 2
+                ) if source_total else 0,
+                "quotation_rate": round(
+                    source_quotation_leads / source_total * 100, 2
+                ) if source_total else 0,
+            })
+
+        return Response({
+            # Frontend KPI values
+            "total_leads": total_leads,
+            "qualified_leads": qualified_leads,
+            "qualification_rate": qualification_rate,
+            "followup_rate": followup_rate,
+            "quotation_rate": quotation_rate,
+            "revenue": float(revenue or 0),
+
+            # Channel-level analysis
+            "channel_performance": channel_performance,
+
+            # Data limitation / attribution note
+            "revenue_attribution_status": (
+                "Overall invoice revenue is shown. "
+                "Lead-source revenue attribution is not definitive "
+                "because invoices are linked to customers rather than "
+                "directly to leads."
+            ),
+
+            "roi_status": (
+                "ROI is not calculated because actual campaign "
+                "expenditure data is not available."
+            ),
+        })
