@@ -23,8 +23,9 @@ Filter applicability per tab:
 import calendar as _calendar
 from decimal import Decimal
 
-from django.db.models import Count, Sum, Q, F, Min
+from django.db.models import Count, Sum, Q, F, Min, Max
 from django.db.models.functions import TruncMonth, Coalesce, ExtractYear, ExtractMonth
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -37,7 +38,35 @@ from invoice.models import Invoice, HighSideInvoiceItem
 from product_management.models import acType, ProductVariant, ProductModel, ProductInventory
 from inventory.models import MaterialIssueItem
 from api.models import SiteManagement
+from analytics.customer_intelligence.recommendations import (
+    build_customer_recommendation,
+)
+from analytics.customer_intelligence.feature_engineering import (
+    build_customer_features,
+)
+from analytics.customer_intelligence.rfm import calculate_rfm
+from analytics.customer_intelligence.rule_segmentation import (
+    segment_customers,
+)
 
+
+from analytics.customer_intelligence.preprocessing import (
+    prepare_customer_features,
+)
+
+from analytics.customer_intelligence.segmentation import (
+    evaluate_kmeans,
+    select_best_k,
+    fit_kmeans,
+)
+
+from analytics.customer_intelligence.profiling import (
+    profile_clusters,
+)
+
+from analytics.customer_intelligence.comparison import (
+    compare_rule_and_ml_segments,
+)
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -767,137 +796,291 @@ class InvoiceManagementView(APIView):
             "monthly_revenue":        monthly_revenue_data,
         })
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# 8. Marketing Intelligence
-# ═══════════════════════════════════════════════════════════════════════════════
 
-class MarketingIntelligenceView(APIView):
+class CustomerIntelligenceView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # Apply the same lead filters used by Lead Management
-        leads = _lead_qs(request)
+        ANALYSIS_DATE = timezone.localdate()
 
-        total_leads = leads.count()
+        customers = Customer.objects.all()
 
-        # Qualified leads
-        qualified_leads = leads.filter(is_qualified=True).count()
+	    # ---------------------------------------------------------
+        # Week 4: Lead details for recommendations
+        # ---------------------------------------------------------
+        recommendation_leads = {}
 
-        # Leads having at least one follow-up
-        followup_lead_ids = set(
-            LeadFollowUp.objects
-            .filter(lead__in=leads)
-            .values_list("lead_id", flat=True)
-            .distinct()
-        )
+        lead_rows = Lead.objects.values(
+            "id",
+            "customer_id",
+            "status",
+            "followup_date",
+            "remarks",
+        ).order_by("id")
 
-        followup_leads = len(followup_lead_ids)
+        for lead in lead_rows:
+            recommendation_leads.setdefault(
+                lead["customer_id"], []
+            ).append(lead)
 
-        # Leads linked to customers that have quotations
-        quotation_customer_ids = set(
-            Quotation.objects
-            .values_list("customer_id", flat=True)
-            .distinct()
-        )
-
-        quotation_lead_count = leads.filter(
-            customer_id__in=quotation_customer_ids
-        ).count()
-
-        # Overall invoice revenue
-        revenue = Invoice.objects.aggregate(
-            total=Coalesce(
-                Sum("grand_total"),
-                Decimal("0")
+        # ---------------------------------------------------------
+        # 1. Customer-level lead and follow-up features
+        # ---------------------------------------------------------
+        lead_data = (
+            Lead.objects
+            .values("customer_id")
+            .annotate(
+                lead_count=Count("id"),
+                active_leads=Count(
+                    "id",
+                    filter=Q(status__in=["open", "in_process"])
+                ),
             )
-        )["total"]
-
-        # KPI percentages
-        qualification_rate = (
-            round(qualified_leads / total_leads * 100, 2)
-            if total_leads else 0
         )
 
-        followup_rate = (
-            round(followup_leads / total_leads * 100, 2)
-            if total_leads else 0
+        lead_features = {
+            row["customer_id"]: {
+                "lead_count": row["lead_count"],
+                "active_leads": row["active_leads"],
+            }
+            for row in lead_data
+        }
+
+        followup_data = (
+            LeadFollowUp.objects
+            .values("lead__customer_id")
+            .annotate(
+                followup_count=Count("id"),
+                latest_followup=Max("followup_date"),
+            )
         )
 
-        quotation_rate = (
-            round(quotation_lead_count / total_leads * 100, 2)
-            if total_leads else 0
+        followup_features = {
+            row["lead__customer_id"]: {
+                "followup_count": row["followup_count"],
+                "latest_followup": row["latest_followup"],
+            }
+            for row in followup_data
+        }
+
+        # ---------------------------------------------------------
+        # 2. Invoice / transaction features
+        # ---------------------------------------------------------
+        invoice_data = (
+            Invoice.objects
+            .values("customer_id")
+            .annotate(
+                transaction_count=Count("id"),
+                monetary=Coalesce(
+                    Sum("grand_total"),
+                    Decimal("0")
+                ),
+                latest_invoice=Max("invoice_date"),
+            )
         )
 
-        # ─────────────────────────────────────────────────────────────────────
-        # Channel / Lead Source Performance
-        # ─────────────────────────────────────────────────────────────────────
+        transaction_features = {
+            row["customer_id"]: {
+                "transaction_count": row["transaction_count"],
+                "monetary": row["monetary"],
+                "latest_invoice": row["latest_invoice"],
+            }
+            for row in invoice_data
+        }
 
-        source_names = (
-            leads.values_list("lead_source", flat=True)
-            .distinct()
-            .order_by("lead_source")
+        # ---------------------------------------------------------
+        # 3. Build customer feature set
+        # ---------------------------------------------------------
+        customer_feature_rows = build_customer_features()
+
+        # Add latest follow-up information from the CRM adapter.
+        customer_features = {}
+
+        for row in customer_feature_rows:
+            customer_id = row["customer_id"]
+
+            followup_info = followup_features.get(
+                customer_id,
+                {
+                    "followup_count": 0,
+                    "latest_followup": None,
+                }
+            )
+
+            customer_features[customer_id] = {
+                "customer_id": customer_id,
+                "customer": row["customer_name"],
+                "lead_count": row["lead_count"],
+                "active_leads": row["active_leads"],
+                "followup_count": row["followup_count"],
+                "latest_followup": followup_info["latest_followup"],
+                "transaction_count": row["transaction_count"],
+                "has_transaction": row["transaction_count"] > 0,
+            }
+
+        # ---------------------------------------------------------
+        # 4. Reusable RFM calculation
+        # ---------------------------------------------------------
+        rfm_results = calculate_rfm(
+            transaction_features,
+            ANALYSIS_DATE,
         )
 
-        channel_performance = []
+        # Add RFM results to customer features.
+        for customer_id, data in customer_features.items():
+            data["rfm"] = rfm_results.get(customer_id)
 
-        for source in source_names:
-            source_label = source or "unknown"
+        # ---------------------------------------------------------
+        # 5. Reusable rule-based segmentation
+        # ---------------------------------------------------------
+        segmented_customers = segment_customers(
+            list(customer_features.values()),
+            rfm_results=rfm_results,
+        )
 
-            source_leads = leads.filter(lead_source=source)
+        customer_features = {
+            data["customer_id"]: data
+            for data in segmented_customers
+        }
 
-            source_total = source_leads.count()
+        # ---------------------------------------------------------
+        # 5A. K-Means customer segmentation
+        # ---------------------------------------------------------
+        ml_customer_features = build_customer_features()
 
-            source_qualified = source_leads.filter(
-                is_qualified=True
-            ).count()
+        prepared = prepare_customer_features(
+            ml_customer_features
+        )
 
-            source_followup_leads = LeadFollowUp.objects.filter(
-                lead__in=source_leads
-            ).values("lead_id").distinct().count()
+        evaluation_results = evaluate_kmeans(
+            prepared["X_scaled"],
+            k_range=range(2, 7),
+        )
 
-            source_quotation_leads = source_leads.filter(
-                customer_id__in=quotation_customer_ids
-            ).count()
+        selected_k = select_best_k(
+            evaluation_results
+        )
 
-            channel_performance.append({
-                "source": source_label,
-                "leads": source_total,
-                "qualified_leads": source_qualified,
-                "followup_leads": source_followup_leads,
-                "quotation_leads": source_quotation_leads,
-                "qualification_rate": round(
-                    source_qualified / source_total * 100, 2
-                ) if source_total else 0,
-                "followup_rate": round(
-                    source_followup_leads / source_total * 100, 2
-                ) if source_total else 0,
-                "quotation_rate": round(
-                    source_quotation_leads / source_total * 100, 2
-                ) if source_total else 0,
+        kmeans_result = fit_kmeans(
+            prepared["X_scaled"],
+            n_clusters=selected_k,
+        )
+
+        cluster_profiles = profile_clusters(
+            ml_customer_features,
+            kmeans_result["labels"],
+            prepared["feature_names"],
+        )
+
+        # Add rule-based segments to the generic
+        # customer feature rows for comparison.
+        segment_lookup = {
+            customer["customer_id"]: customer["segment"]
+            for customer in customer_features.values()
+        }
+
+        for customer in ml_customer_features:
+            customer["segment"] = segment_lookup.get(
+                customer["customer_id"],
+                "Unclassified",
+            )
+
+        rule_ml_comparison = compare_rule_and_ml_segments(
+            ml_customer_features,
+            kmeans_result["labels"],
+            cluster_profiles,
+        )
+
+        # ---------------------------------------------------------
+        # 6. KPI calculation
+        # ---------------------------------------------------------
+        total_customers = len(customer_features)
+
+        customers_with_leads = sum(
+            1
+            for data in customer_features.values()
+            if data["lead_count"] > 0
+        )
+
+        active_lead_customers = sum(
+            1
+            for data in customer_features.values()
+            if data["active_leads"] > 0
+        )
+
+        customers_with_followups = sum(
+            1
+            for data in customer_features.values()
+            if data["followup_count"] > 0
+        )
+
+        customers_with_transactions = sum(
+            1
+            for data in customer_features.values()
+            if data["has_transaction"]
+        )
+
+        # ---------------------------------------------------------
+        # 7. Segment distribution
+        # ---------------------------------------------------------
+        segments = {}
+
+        for data in customer_features.values():
+            segment = data["segment"]
+            segments[segment] = segments.get(segment, 0) + 1
+
+        # ---------------------------------------------------------
+        # 8. Customer table
+        # ---------------------------------------------------------
+        customer_rows = []
+
+        for data in customer_features.values():
+
+            customer_rows.append({
+                "customer_id": data["customer_id"],
+                "customer": data["customer"],
+                "lead_count": data["lead_count"],
+                "active_leads": data["active_leads"],
+                "followup_count": data["followup_count"],
+                "has_transaction": data["has_transaction"],
+                "transaction_count": data["transaction_count"],
+                "customer_value": data["customer_value"],
+                "segment": data["segment"],
+                "rfm": data["rfm"],
+		        **build_customer_recommendation(
+                    recommendation_leads.get(
+                        data["customer_id"], []
+                    ),
+                    transaction_count=data["transaction_count"],
+                ),
+                "feedback_available": False,
             })
 
+        customer_rows.sort(
+            key=lambda x: x["customer_id"]
+        )
+
         return Response({
-            # Frontend KPI values
-            "total_leads": total_leads,
-            "qualified_leads": qualified_leads,
-            "qualification_rate": qualification_rate,
-            "followup_rate": followup_rate,
-            "quotation_rate": quotation_rate,
-            "revenue": float(revenue or 0),
+            "analysis_date": ANALYSIS_DATE,
 
-            # Channel-level analysis
-            "channel_performance": channel_performance,
+            "kpi": {
+                "total_customers": total_customers,
+                "customers_with_leads": customers_with_leads,
+                "active_lead_customers": active_lead_customers,
+                "customers_with_followups": customers_with_followups,
+                "customers_with_transactions": customers_with_transactions,
+            },
 
-            # Data limitation / attribution note
-            "revenue_attribution_status": (
-                "Overall invoice revenue is shown. "
-                "Lead-source revenue attribution is not definitive "
-                "because invoices are linked to customers rather than "
-                "directly to leads."
-            ),
+            "segments": segments,
 
-            "roi_status": (
-                "ROI is not calculated because actual campaign "
-                "expenditure data is not available."
-            ),
+            "ml_segmentation": {
+                "selected_k": selected_k,
+                "customer_count": len(ml_customer_features),
+                "feature_names": prepared["feature_names"],
+                "evaluation": evaluation_results,
+                "cluster_profiles": cluster_profiles,
+                "rule_ml_comparison": rule_ml_comparison,
+            },
+
+            "customers": customer_rows,
         })
