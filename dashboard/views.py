@@ -25,6 +25,7 @@ from decimal import Decimal
 
 from django.db.models import Count, Sum, Q, F, Min, Max
 from django.db.models.functions import TruncMonth, Coalesce, ExtractYear, ExtractMonth
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -37,6 +38,9 @@ from invoice.models import Invoice, HighSideInvoiceItem
 from product_management.models import acType, ProductVariant, ProductModel, ProductInventory
 from inventory.models import MaterialIssueItem
 from api.models import SiteManagement
+from analytics.customer_intelligence.recommendations import (
+    build_customer_recommendation,
+)
 from analytics.customer_intelligence.feature_engineering import (
     build_customer_features,
 )
@@ -797,9 +801,27 @@ class CustomerIntelligenceView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        ANALYSIS_DATE = parse_date("2026-10-02")
+        ANALYSIS_DATE = timezone.localdate()
 
         customers = Customer.objects.all()
+
+	    # ---------------------------------------------------------
+        # Week 4: Lead details for recommendations
+        # ---------------------------------------------------------
+        recommendation_leads = {}
+
+        lead_rows = Lead.objects.values(
+            "id",
+            "customer_id",
+            "status",
+            "followup_date",
+            "remarks",
+        ).order_by("id")
+
+        for lead in lead_rows:
+            recommendation_leads.setdefault(
+                lead["customer_id"], []
+            ).append(lead)
 
         # ---------------------------------------------------------
         # 1. Customer-level lead and follow-up features
@@ -921,7 +943,7 @@ class CustomerIntelligenceView(APIView):
             for data in segmented_customers
         }
 
-                # ---------------------------------------------------------
+        # ---------------------------------------------------------
         # 5A. K-Means customer segmentation
         # ---------------------------------------------------------
         ml_customer_features = build_customer_features()
@@ -966,6 +988,7 @@ class CustomerIntelligenceView(APIView):
         rule_ml_comparison = compare_rule_and_ml_segments(
             ml_customer_features,
             kmeans_result["labels"],
+            cluster_profiles,
         )
 
         # ---------------------------------------------------------
@@ -1024,6 +1047,13 @@ class CustomerIntelligenceView(APIView):
                 "customer_value": data["customer_value"],
                 "segment": data["segment"],
                 "rfm": data["rfm"],
+		        **build_customer_recommendation(
+                    recommendation_leads.get(
+                        data["customer_id"], []
+                    ),
+                    transaction_count=data["transaction_count"],
+                ),
+                "feedback_available": False,
             })
 
         customer_rows.sort(

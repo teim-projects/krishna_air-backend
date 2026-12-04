@@ -1,16 +1,15 @@
+
 from collections import Counter
 
 
 def compare_rule_and_ml_segments(
     customer_features,
     cluster_labels,
+    cluster_profiles=None,
 ):
     """
     Compare rule-based customer segments with
     K-Means cluster assignments.
-
-    Returns cluster-level dominant rule segments
-    and alignment percentages.
     """
 
     if len(customer_features) != len(cluster_labels):
@@ -36,6 +35,14 @@ def compare_rule_and_ml_segments(
             [],
         ).append(segment)
 
+    name_lookup = {
+        profile["cluster"]: profile.get(
+            "cluster_name",
+            f"Group {profile['cluster']}",
+        )
+        for profile in (cluster_profiles or [])
+    }
+
     comparisons = []
 
     for cluster in sorted(cluster_segments):
@@ -53,20 +60,15 @@ def compare_rule_and_ml_segments(
         comparisons.append(
             {
                 "cluster": cluster,
+                "cluster_name": name_lookup.get(
+                    cluster,
+                    f"Group {cluster}",
+                ),
                 "customer_count": len(segments),
-                "dominant_rule_segment": (
-                    dominant_segment
-                ),
-                "dominant_segment_count": (
-                    dominant_count
-                ),
-                "alignment_percentage": round(
-                    alignment,
-                    2,
-                ),
-                "rule_segment_distribution": dict(
-                    counts
-                ),
+                "dominant_rule_segment": dominant_segment,
+                "dominant_segment_count": dominant_count,
+                "alignment_percentage": round(alignment, 2),
+                "rule_segment_distribution": dict(counts),
             }
         )
 

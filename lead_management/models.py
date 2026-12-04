@@ -75,7 +75,7 @@ class lead_management(models.Model):
   is_service_lead = models.CharField( max_length=20, choices=ServiceType.choices, null=True, blank=True)
   service_type = models.JSONField(blank=True, null=True)
   lead_source_input = models.JSONField(blank=True, null=True)
-  status = models.CharField(max_length=200, choices=LeadStatus)
+  status = models.CharField(max_length=200, choices=LeadStatus.choices)
   assign_to = models.ForeignKey(User, on_delete=models.SET_NULL, blank=True, null=True, related_name='lead_assignment')
   date = models.DateField(blank=True, null=True)
   enquiry_date = models.DateField(blank=True, null=True)

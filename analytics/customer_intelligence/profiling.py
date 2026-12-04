@@ -1,3 +1,4 @@
+
 def profile_clusters(
     customer_features,
     labels,
@@ -5,22 +6,6 @@ def profile_clusters(
 ):
     """
     Create customer-level cluster profiles.
-
-    Parameters
-    ----------
-    customer_features : list of dict
-        Customer-level feature rows.
-
-    labels : array-like
-        Cluster label for each customer.
-
-    feature_names : list
-        Numerical features used for clustering.
-
-    Returns
-    -------
-    list of dict
-        Cluster-level summary statistics.
     """
 
     if len(customer_features) != len(labels):
@@ -31,10 +16,7 @@ def profile_clusters(
 
     clusters = {}
 
-    for customer, label in zip(
-        customer_features,
-        labels,
-    ):
+    for customer, label in zip(customer_features, labels):
         cluster = int(label)
 
         if cluster not in clusters:
@@ -60,10 +42,25 @@ def profile_clusters(
 
             average = sum(values) / len(values)
 
-            profile[f"avg_{feature}"] = round(
-                average,
-                2,
-            )
+            profile[f"avg_{feature}"] = round(average, 2)
+
+        revenue = profile.get("avg_revenue", 0)
+        transactions = profile.get("avg_transaction_count", 0)
+        followups = profile.get("avg_followup_count", 0)
+        leads = profile.get("avg_lead_count", 0)
+
+        if revenue > 0 or transactions > 0:
+            profile["cluster_name"] = "Revenue-Generating Customers"
+        elif followups >= 1.5:
+            profile["cluster_name"] = "Follow-up-Engaged Prospects"
+        elif leads == 0 and followups == 0:
+            profile["cluster_name"] = "Unengaged Customers"
+        elif leads >= 1.5:
+            profile["cluster_name"] = "Lead-Engaged Customers"
+        elif leads > 0:
+            profile["cluster_name"] = "Low Lead-Activity Customers"
+        else:
+            profile["cluster_name"] = "Low-Activity Customers"
 
         profiles.append(profile)
 
